@@ -1,5 +1,3 @@
-# Template. Lint and format rules of ruff, read from the project root. Change `target-version` to the
-# Python of the project and `line-length` if the project uses another width.
 line-length = 120
 indent-width = 4
 target-version = "py312"
