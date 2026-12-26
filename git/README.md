@@ -1,12 +1,13 @@
 # Git
 
-Git configuration for ignoring files and normalizing attributes.
+Git configuration: the files of a project (ignored files, attributes, hooks) and, in `os/`, the one of the user.
 
 ## Files
 
 - **`.gitignore`** — File patterns to ignore (macOS, Windows, editors, secrets), and an empty `## Project ##` section for the languages of the project
 - **`.pre-commit-config.yaml`** — Hooks run before each commit: merge markers, large files, secrets (betterleaks, on the staged changes) and the Conventional Commits format. None of them rewrites files, so it is safe on an old repository. The project's own lint and test hooks go in its `local` section.
 - **`.gitattributes`** — Line ending normalization and text file configuration
+- **`os/`** — The Git configuration of the user, not of a project: `.gitconfig` with one profile per kind of project (own README)
 
 ## Usage
 
