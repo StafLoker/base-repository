@@ -1,0 +1,133 @@
+name: Security
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+
+      # The pre-commit hook scans only the staged diff, so here the whole history is scanned, with the
+      # latest release: new rules arrive with the releases of the scanner.
+      - name: Scan the history for secrets
+        run: |
+          go install github.com/betterleaks/betterleaks/v2@latest
+          "$(go env GOPATH)/bin/betterleaks" git . --redact
+
+  audit:
+    name: Known vulnerabilities
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: scripts/osv-scanner.sh scan source --recursive .
+
+  update:
+    name: Update the vulnerable dependencies
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: security-update
+      cancel-in-progress: false
+    steps:
+      # The update runs the package manager, which runs code of the dependencies: the checkout does not
+      # keep a token in .git/config. The pull request action brings its own.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Audit
+        id: audit
+        run: |
+          scripts/osv-scanner.sh scan source --recursive --format json --output-file "$RUNNER_TEMP/audit.json" . || [ -s "$RUNNER_TEMP/audit.json" ]
+          echo "vulnerable=$(jq '.results | length' "$RUNNER_TEMP/audit.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Update
+        if: steps.audit.outputs.vulnerable != '0'
+        run: |
+          # TODO(author): the commands that raise a vulnerable dependency to a fixed version
+          echo "::error::The Update step of security.yaml is not filled in"
+          exit 1
+
+      - name: Detect the changes
+        id: changed
+        if: steps.audit.outputs.vulnerable != '0'
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Check the update
+        if: steps.changed.outputs.changed == 'true'
+        run: |
+          # TODO(author): the checks of ci.yaml, so a broken update does not reach the pull request
+          echo "::error::The Check step of security.yaml is not filled in"
+          exit 1
+
+      - name: Report
+        id: report
+        if: steps.audit.outputs.vulnerable != '0'
+        env:
+          # TODO(author): the sentence in the language of WHATS_NEW.md, in the voice of its other entries.
+          WHATS_NEW_TEXT: "Improved app security and stability to provide you with a safer and more reliable experience."
+        run: |
+          scripts/osv-scanner.sh scan source --recursive --all-packages --format json --output-file "$RUNNER_TEMP/after.json" . || [ -s "$RUNNER_TEMP/after.json" ]
+          python3 scripts/security-report.py "$RUNNER_TEMP/audit.json" "$RUNNER_TEMP/after.json" "$RUNNER_TEMP/body.md" \
+            --changelog CHANGELOG.md --whats-new WHATS_NEW.md --whats-new-text "$WHATS_NEW_TEXT"
+
+      - name: Label
+        if: steps.changed.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create bot --color 6E7781 --description "Opened by a workflow" --force
+          gh label create security-update --color D93F0B --description "Dependency update that fixes a vulnerability" --force
+
+      # A pull request made with the default token starts no CI (GitHub does not start workflows from
+      # events of GITHUB_TOKEN). A token in SECURITY_PR_TOKEN (a PAT or a GitHub App token that can
+      # write contents and pull requests) makes it start. The repository must also allow Actions to
+      # create pull requests (Settings > Actions > General > Workflow permissions).
+      - name: Open the pull request
+        if: steps.changed.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.SECURITY_PR_TOKEN || github.token }}
+          branch: bot/security-update
+          delete-branch: true
+          title: "[BOT-SecUpd] Update dependencies to fix security problems (${{ steps.report.outputs.fixed }} fixed)"
+          commit-message: "chore(deps): update dependencies to fix security problems"
+          body-path: ${{ runner.temp }}/body.md
+          labels: |
+            bot
+            security-update
+
+      - name: Fail when a vulnerability has no fix
+        if: steps.report.outputs.unfixed != '' && steps.report.outputs.unfixed != '0'
+        run: exit 1

@@ -1,0 +1,120 @@
+name: Security
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+
+      # The pre-commit hook scans only the staged diff, so here the whole history is scanned, with the
+      # latest release: new rules arrive with the releases of the scanner.
+      - name: Scan the history for secrets
+        run: |
+          go install github.com/betterleaks/betterleaks/v2@latest
+          "$(go env GOPATH)/bin/betterleaks" git . --redact
+
+  audit:
+    name: Known vulnerabilities
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: scripts/osv-scanner.sh scan source --recursive .
+
+  update:
+    name: Update the vulnerable dependencies
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: security-update
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.SECURITY_PR_TOKEN || github.token }}
+
+      - name: Audit
+        id: audit
+        run: |
+          scripts/osv-scanner.sh scan source --recursive --format json --output-file "$RUNNER_TEMP/audit.json" . || [ -s "$RUNNER_TEMP/audit.json" ]
+          echo "vulnerable=$(jq '.results | length' "$RUNNER_TEMP/audit.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Update
+        if: steps.audit.outputs.vulnerable != '0'
+        run: |
+          # TODO(author): the commands that raise a vulnerable dependency to a fixed version
+          echo "::error::The Update step of security.yaml is not filled in"
+          exit 1
+
+      - name: Detect the changes
+        id: changed
+        if: steps.audit.outputs.vulnerable != '0'
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Check the update
+        if: steps.changed.outputs.changed == 'true'
+        run: |
+          # TODO(author): the checks of ci.yaml, so a broken update does not reach the pull request
+          echo "::error::The Check step of security.yaml is not filled in"
+          exit 1
+
+      - name: Report
+        id: report
+        if: steps.audit.outputs.vulnerable != '0'
+        env:
+          # TODO(author): the sentence in the language of WHATS_NEW.md, in the voice of its other entries.
+          WHATS_NEW_TEXT: "Improved app security and stability to provide you with a safer and more reliable experience."
+        run: |
+          scripts/osv-scanner.sh scan source --recursive --all-packages --format json --output-file "$RUNNER_TEMP/after.json" . || [ -s "$RUNNER_TEMP/after.json" ]
+          python3 scripts/security-report.py "$RUNNER_TEMP/audit.json" "$RUNNER_TEMP/after.json" "$RUNNER_TEMP/body.md" \
+            --changelog CHANGELOG.md --whats-new WHATS_NEW.md --whats-new-text "$WHATS_NEW_TEXT"
+
+      # The job token can push the branch and open the pull request, but Gitea starts no workflow for what
+      # the job token does (as GitHub does not): for the checks to run on the pull request, put a user
+      # token that can write the repository in SECURITY_PR_TOKEN.
+      - name: Open the pull request
+        if: steps.changed.outputs.changed == 'true'
+        env:
+          TOKEN: ${{ secrets.SECURITY_PR_TOKEN || github.token }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          BASE: ${{ github.ref_name }}
+          FIXED: ${{ steps.report.outputs.fixed }}
+        run: |
+          scripts/gitea-pr-open.sh bot/security-update "$BASE" \
+            "[BOT-SecUpd] Update dependencies to fix security problems ($FIXED fixed)" "$RUNNER_TEMP/body.md" \
+            "chore(deps): update dependencies to fix security problems"
+
+      - name: Fail when a vulnerability has no fix
+        if: steps.report.outputs.unfixed != '' && steps.report.outputs.unfixed != '0'
+        run: exit 1

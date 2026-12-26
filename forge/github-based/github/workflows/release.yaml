@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+env:
+  # TODO(author): the product's display name, if it differs from the repository name.
+  APP_NAME: ${{ github.event.repository.name }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yaml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # TODO(author): build and publish what this project ships (packages, images, binaries, the
+      # store), before the release page.
+
+      - name: Collect the notes of the version
+        id: notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          DELIMITER="notes_$(date +%s%N)"
+          {
+            echo "body<<$DELIMITER"
+            # TODO(author): add a length limit as a third argument if a store has one
+            scripts/release-body.sh "$APP_NAME" "$TAG"
+            echo "$DELIMITER"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create the release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: ${{ github.ref_name }}
+          body: ${{ steps.notes.outputs.body }}
+          # files: |
+          #   path/to/artifact

@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths-ignore: ["**.md"]
+  push:
+    branches: ["main"]
+    paths-ignore: ["**.md"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # TODO(author): the steps of this project's language: set it up, then the same commands as the
+      # pre-commit hooks, the Makefile and AGENTS.md. One job per component in a monorepo.
