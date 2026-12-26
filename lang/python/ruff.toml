@@ -1,0 +1,47 @@
+# Template. Lint and format rules of ruff, read from the project root. Change `target-version` to the
+# Python of the project and `line-length` if the project uses another width.
+line-length = 120
+indent-width = 4
+target-version = "py312"
+exclude = [".git", ".venv", "__pycache__", "build", "dist", "*.egg-info"]
+
+[lint]
+select = [
+    "E",       # pycodestyle errors
+    "W",       # pycodestyle warnings
+    "F",       # pyflakes
+    "I",       # isort
+    "N",       # pep8-naming
+    "UP",      # pyupgrade
+    "B",       # flake8-bugbear
+    "C4",      # flake8-comprehensions
+    "SIM",     # flake8-simplify
+    "RET",     # flake8-return
+    "ARG",     # flake8-unused-arguments
+    "BLE",     # flake8-blind-except
+    "S110",    # try-except-pass
+    "S112",    # try-except-continue
+    "PLR0911", # too many return statements
+    "PLR0913", # too many arguments
+    "PLW0603", # global statement
+]
+ignore = [
+    "E501",   # line too long: the formatter handles it
+    "B008",   # function call in an argument default
+    "ARG002", # unused method argument
+]
+fixable = ["ALL"]
+dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
+
+[lint.pylint]
+max-args = 6
+
+[lint.isort]
+combine-as-imports = true
+force-wrap-aliases = true
+
+[format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
