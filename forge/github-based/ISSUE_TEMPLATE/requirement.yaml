@@ -12,9 +12,8 @@ body:
       options:
         - Functional
         - Non-functional
-        - Business
-        - Integration
-        - UX / Interface
+        # TODO(author): delete UI/UX if the project has no user interface
+        - UI/UX
     validations:
       required: true
 
