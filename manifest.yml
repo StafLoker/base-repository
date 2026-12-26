@@ -1,0 +1,211 @@
+# The files of the kit, one entry each. `setup.sh` (for people, needs `yq`) and `/old-man:init`
+# (for an agent) read this file, so a new file in the kit is a new entry.
+#
+# id           name of the entry
+# source       path in this repository
+# destination  path in the project
+# kind         copy: use as it is. adapt: fill or adjust to the project (the agent does it, a person
+#              by hand). Default: adapt
+# applies      all, a language, a forge (gitea, github), ui (the project has an interface) or
+#              public. Default: all
+# audience     who reads the file: people (written in the language of the product), agents
+#              (English), both or none. Default: none
+# profiles     the kinds of project that get it: solo, shared (with a colleague), company, open
+#              (open source), or all. Default: [all]
+
+files:
+  # Git and editor
+  - id: gitignore
+    source: git/.gitignore
+    destination: .gitignore
+  - id: gitattributes
+    source: git/.gitattributes
+    destination: .gitattributes
+    kind: copy
+  - id: precommit
+    source: git/.pre-commit-config.yaml
+    destination: .pre-commit-config.yaml
+  - id: editorconfig
+    source: editor/.editorconfig
+    destination: .editorconfig
+    kind: copy
+
+  # Project documents and scripts
+  - id: agents-md
+    source: docs/AGENTS.md
+    destination: AGENTS.md
+    audience: agents
+  - id: product
+    source: docs/PRODUCT.md
+    destination: PRODUCT.md
+    audience: people
+  - id: design
+    source: docs/DESIGN.md
+    destination: DESIGN.md
+    applies: ui
+    audience: people
+  - id: security
+    source: docs/SECURITY.md
+    destination: SECURITY.md
+    audience: people
+    profiles: [company, open]
+  - id: contributing
+    source: docs/CONTRIBUTING.md
+    destination: CONTRIBUTING.md
+    audience: people
+    profiles: [shared, company, open]
+  - id: changelog
+    source: docs/CHANGELOG.md
+    destination: CHANGELOG.md
+    audience: people
+  - id: whats-new
+    source: docs/WHATS_NEW.md
+    destination: WHATS_NEW.md
+    audience: people
+  - id: release-notes
+    source: forge/scripts/release-notes.sh
+    destination: scripts/release-notes.sh
+    kind: copy
+  - id: release-body
+    source: forge/scripts/release-body.sh
+    destination: scripts/release-body.sh
+    kind: copy
+  - id: osv-scanner
+    source: forge/scripts/osv-scanner.sh
+    destination: scripts/osv-scanner.sh
+    kind: copy
+  - id: security-report
+    source: forge/scripts/security-report.py
+    destination: scripts/security-report.py
+    kind: copy
+
+  # Gitea: issue and pull request templates, workflows
+  - id: issue-bug_report-gitea
+    source: forge/github-based/ISSUE_TEMPLATE/bug_report.yaml
+    destination: .gitea/ISSUE_TEMPLATE/bug_report.yaml
+    applies: gitea
+    audience: people
+  - id: issue-requirement-gitea
+    source: forge/github-based/ISSUE_TEMPLATE/requirement.yaml
+    destination: .gitea/ISSUE_TEMPLATE/requirement.yaml
+    applies: gitea
+    audience: people
+  - id: issue-config-gitea
+    source: forge/github-based/ISSUE_TEMPLATE/config.yaml
+    destination: .gitea/ISSUE_TEMPLATE/config.yaml
+    applies: gitea
+    audience: people
+  - id: pull-request-gitea
+    source: forge/MERGE_PULL_REQUEST_TEMPLATE.md
+    destination: .gitea/PULL_REQUEST_TEMPLATE.md
+    applies: gitea
+    audience: people
+    profiles: [shared, company, open]
+  - id: workflow-ci-gitea
+    source: forge/github-based/gitea/workflows/ci.yaml
+    destination: .gitea/workflows/ci.yaml
+    applies: gitea
+  - id: workflow-release-gitea
+    source: forge/github-based/gitea/workflows/release.yaml
+    destination: .gitea/workflows/release.yaml
+    applies: gitea
+  - id: workflow-security-gitea
+    source: forge/github-based/gitea/workflows/security.yaml
+    destination: .gitea/workflows/security.yaml
+    applies: gitea
+  - id: gitea-pr-open
+    source: forge/scripts/gitea-pr-open.sh
+    destination: scripts/gitea-pr-open.sh
+    kind: copy
+    applies: gitea
+
+  # GitHub: issue and pull request templates, workflows
+  - id: issue-bug_report-github
+    source: forge/github-based/ISSUE_TEMPLATE/bug_report.yaml
+    destination: .github/ISSUE_TEMPLATE/bug_report.yaml
+    applies: github
+    audience: people
+  - id: issue-requirement-github
+    source: forge/github-based/ISSUE_TEMPLATE/requirement.yaml
+    destination: .github/ISSUE_TEMPLATE/requirement.yaml
+    applies: github
+    audience: people
+  - id: issue-config-github
+    source: forge/github-based/ISSUE_TEMPLATE/config.yaml
+    destination: .github/ISSUE_TEMPLATE/config.yaml
+    applies: github
+    audience: people
+  - id: pull-request-github
+    source: forge/MERGE_PULL_REQUEST_TEMPLATE.md
+    destination: .github/PULL_REQUEST_TEMPLATE.md
+    applies: github
+    audience: people
+    profiles: [shared, company, open]
+  - id: workflow-ci-github
+    source: forge/github-based/github/workflows/ci.yaml
+    destination: .github/workflows/ci.yaml
+    applies: github
+  - id: workflow-release-github
+    source: forge/github-based/github/workflows/release.yaml
+    destination: .github/workflows/release.yaml
+    applies: github
+  - id: workflow-security-github
+    source: forge/github-based/github/workflows/security.yaml
+    destination: .github/workflows/security.yaml
+    applies: github
+
+  # Licenses
+  - id: license-MIT
+    source: licenses/MIT
+    destination: LICENSE
+    applies: public
+    profiles: [open]
+  - id: license-Apache-2.0
+    source: licenses/Apache-2.0
+    destination: LICENSE
+    applies: public
+    profiles: [open]
+  - id: license-GPL-3.0
+    source: licenses/GPL-3.0
+    destination: LICENSE
+    applies: public
+    profiles: [open]
+
+  # Languages
+  - id: clang-format
+    source: lang/c-family/.clang-format
+    destination: .clang-format
+    kind: copy
+    applies: c,cpp
+  - id: c-makefile
+    source: lang/c-family/Makefile
+    destination: Makefile
+    applies: c,cpp
+  - id: makefile-go
+    source: lang/go/Makefile
+    destination: Makefile
+    applies: go
+  - id: ruff-python
+    source: lang/python/ruff.toml
+    destination: ruff.toml
+    applies: python
+  - id: makefile-python
+    source: lang/python/Makefile
+    destination: Makefile
+    applies: python
+  - id: oxfmt-node
+    source: lang/node/.oxfmtrc.json
+    destination: .oxfmtrc.json
+    applies: node
+  - id: makefile-node
+    source: lang/node/Makefile
+    destination: Makefile
+    applies: node
+  - id: makefile-rust
+    source: lang/rust/Makefile
+    destination: Makefile
+    applies: rust
+  - id: makefile-android
+    source: lang/android/Makefile
+    destination: Makefile
+    applies: android

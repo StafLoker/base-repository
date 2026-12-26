@@ -1,79 +1,99 @@
 #!/bin/bash
 
-# Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
+BOLD='\033[1m'
 NC='\033[0m' # No Color
 
-# Base URL for raw files
-BASE_URL="https://raw.githubusercontent.com/StafLoker/base-repository/main"
+# A fork can override it: BASE_URL=https://.../raw/main bash setup.sh
+BASE_URL="${BASE_URL:-https://raw.githubusercontent.com/StafLoker/base-repository/main}"
 
-# Array to track downloaded files for git add
-DOWNLOADED_FILES=()
+# The kit, read once from manifest.yml (one tab-separated line per file)
+MANIFEST=""
 
-# Print colored messages
+# solo, shared (with a colleague), company or open (open source): decides which files the kit installs
+PROFILE="${PROFILE:-}"
+
 print_success() { echo -e "${GREEN}✓${NC} $1"; }
 print_error() { echo -e "${RED}✗${NC} $1"; }
 print_info() { echo -e "${BLUE}ℹ${NC} $1"; }
 print_warning() { echo -e "${YELLOW}⚠${NC} $1"; }
 
-# Merge content into existing file under ## Project ## section
+# The screens share one look: a banner once, a bold title for each question, options in columns
+print_banner() {
+    echo ""
+    echo -e "${GREEN}╔════════════════════════════════════════════╗${NC}"
+    echo -e "${GREEN}║        Base Repository Setup Script        ║${NC}"
+    echo -e "${GREEN}╚════════════════════════════════════════════╝${NC}"
+}
+print_title() { echo ""; echo -e "${BOLD}$1${NC}"; echo ""; }
+print_option() {
+    if [ -n "${3:-}" ]; then
+        printf '  %s) %-12s - %s\n' "$1" "$2" "$3"
+    else
+        printf '  %s) %s\n' "$1" "$2"
+    fi
+}
+print_bullet() { echo "  • $1"; }
+
+# Merge content into an existing file: the existing lines go under the ## Project ## header
+# of the new file, or at the end under a new one when the new file has none
 merge_file_content() {
     local existing_file="$1"
     local temp_file="$2"
+    local merged="${existing_file}.merged"
 
-    # Save existing content
-    local existing_backup="${existing_file}.backup"
-    cp "$existing_file" "$existing_backup"
+    if grep -q '^## Project ##$' "$temp_file"; then
+        awk -v existing="$existing_file" '
+            { print }
+            $0 == "## Project ##" { in_header = 1; next }
+            in_header && /^#+$/ {
+                in_header = 0
+                print ""
+                while ((getline line < existing) > 0) print line
+            }
+        ' "$temp_file" > "$merged"
+    else
+        {
+            cat "$temp_file"
+            printf '\n#############\n## Project ##\n#############\n\n'
+            cat "$existing_file"
+        } > "$merged"
+    fi
 
-    # Copy new file and append existing content at the end
-    cp "$temp_file" "$existing_file"
-    echo "" >> "$existing_file"
-    echo "#############" >> "$existing_file"
-    echo "## Project ##" >> "$existing_file"
-    echo "#############" >> "$existing_file"
-    echo "" >> "$existing_file"
-    cat "$existing_backup" >> "$existing_file"
-
+    mv "$merged" "$existing_file"
     rm -f "$temp_file"
-    rm -f "$existing_backup"
     print_success "Merged existing content into: $existing_file"
 }
 
-# Download file from repository
 download_file() {
     local file_path="$1"
     local dest_path="$2"
     local url="${BASE_URL}/${file_path}"
     local temp_dest="${dest_path}.download_temp"
 
-    # Download to temporary file first
     if curl -fsSL "$url" -o "$temp_dest" 2>/dev/null; then
-        # Check if file already exists
         if [ -f "$dest_path" ]; then
             echo ""
             print_warning "File already exists: $dest_path"
-            echo ""
-            echo "What would you like to do?"
-            echo "  1) Replace - Delete existing file and use new one"
-            echo "  2) Merge   - Add new content first, then existing content under ## Project ## section"
-            echo "  3) Skip    - Keep existing file, don't download"
+            print_title "What would you like to do?"
+            print_option 1 Replace "Delete the existing file and use the new one"
+            print_option 2 Merge "Put the new content first, the existing content under ## Project ##"
+            print_option 3 Skip "Keep the existing file, do not download"
             echo ""
 
             while true; do
-                read -p "$(echo -e "${BLUE}?${NC} Enter your choice [1-3]: ")" file_choice
+                read -p "$(echo -e "${BLUE}?${NC} Enter your choice [1-3]: ")" file_choice || exit 1
                 case $file_choice in
                     1)
                         mv "$temp_dest" "$dest_path"
                         print_success "Replaced: $dest_path"
-                        DOWNLOADED_FILES+=("$dest_path")
                         return 0
                         ;;
                     2)
                         merge_file_content "$dest_path" "$temp_dest"
-                        DOWNLOADED_FILES+=("$dest_path")
                         return 0
                         ;;
                     3)
@@ -87,10 +107,8 @@ download_file() {
                 esac
             done
         else
-            # File doesn't exist, just move it
             mv "$temp_dest" "$dest_path"
             print_success "Downloaded: $dest_path"
-            DOWNLOADED_FILES+=("$dest_path")
             return 0
         fi
     else
@@ -100,7 +118,6 @@ download_file() {
     fi
 }
 
-# Create directory if it doesn't exist
 ensure_dir() {
     if [ ! -d "$1" ]; then
         mkdir -p "$1"
@@ -108,7 +125,6 @@ ensure_dir() {
     fi
 }
 
-# Ask yes/no question
 ask_yes_no() {
     local question="$1"
     local default="${2:-n}"
@@ -121,7 +137,7 @@ ask_yes_no() {
     fi
 
     while true; do
-        read -p "$(echo -e "${BLUE}?${NC} $question $prompt: ")" answer
+        read -p "$(echo -e "${BLUE}?${NC} $question $prompt: ")" answer || exit 1
         answer=${answer:-$default}
         case ${answer:0:1} in
             y|Y) return 0 ;;
@@ -131,58 +147,177 @@ ask_yes_no() {
     done
 }
 
-# Download git configuration files
+# Read the manifest of the kit: one tab-separated line per entry, with the defaults filled in
+load_manifest() {
+    local text
+
+    if ! command -v yq &> /dev/null; then
+        print_error "yq is required to read manifest.yml (https://github.com/mikefarah/yq): brew install yq, or your package manager"
+        exit 1
+    fi
+
+    if ! text=$(curl -fsSL "${BASE_URL}/manifest.yml"); then
+        print_error "Failed to download manifest.yml"
+        exit 1
+    fi
+
+    MANIFEST=$(yq '.files[] | [.id, .source, (.destination // "-"), (.kind // "adapt"), (.applies // "all"), (.audience // "none"), ((.profiles // ["all"]) | join(","))] | @tsv' <<< "$text")
+}
+
+choose_profile() {
+    print_title "What kind of project is this?"
+    print_option 1 solo "Mine, or made once for someone"
+    print_option 2 shared "With a colleague"
+    print_option 3 company "Work for a company"
+    print_option 4 open "Open source"
+    print_option 0 Exit
+    echo ""
+    while [ -z "$PROFILE" ]; do
+        read -p "$(echo -e "${BLUE}?${NC} Choose [0-4]: ")" profile_choice || exit 1
+        case $profile_choice in
+            1) PROFILE=solo ;;
+            2) PROFILE=shared ;;
+            3) PROFILE=company ;;
+            4) PROFILE=open ;;
+            0) print_info "Setup cancelled"; exit 0 ;;
+            *) print_warning "Please enter a number from 0 to 4." ;;
+        esac
+    done
+}
+
+# Download the file of one manifest id
+install_item() {
+    local source dest
+    IFS=$'\t' read -r _ source dest _ _ _ profiles <<< "$(awk -F'\t' -v id="$1" '$1 == id' <<< "$MANIFEST")"
+    if [[ "$profiles" != "all" && ",$profiles," != *",$PROFILE,"* ]]; then
+        print_info "Skipped for a $PROFILE project: $dest"
+        return 0
+    fi
+    ensure_dir "$(dirname "$dest")"
+    download_file "$source" "$dest"
+    [[ "$dest" == *.sh && -f "$dest" ]] && chmod +x "$dest"
+}
+
 setup_git() {
     print_info "Setting up Git configuration..."
-    download_file "git/.gitignore" ".gitignore"
-    download_file "git/.gitattributes" ".gitattributes"
+    install_item gitignore
+    install_item gitattributes
+    install_item precommit
 }
 
-# Download editor configuration
 setup_editor() {
     print_info "Setting up editor configuration..."
-    download_file "editor/.editorconfig" ".editorconfig"
+    install_item editorconfig
 }
 
-# Download C/C++ configuration
-setup_c_family() {
-    print_info "Setting up C/C++ configuration..."
-    download_file "c-family/.clang-format" ".clang-format"
-    download_file "c-family/Makefile" "Makefile"
+# Documents of the project: templates to fill in by hand, or by the agent with init
+setup_docs() {
+    print_info "Setting up project documents..."
+    local id
+    for id in agents-md product security contributing changelog whats-new release-notes release-body; do
+        install_item "$id"
+    done
+
+    if ask_yes_no "Does the project have a user interface (add DESIGN.md)?" "n"; then
+        install_item design
+    fi
 }
 
-# Get list of available licenses from repository
+# Issue and pull request templates and workflows of one forge: the manifest rows that apply to it
+setup_forge() {
+    local forge id
+
+    print_title "Which forge hosts the repository?"
+    print_option 1 Gitea
+    print_option 2 GitHub
+    print_option 0 Skip "No forge files"
+    echo ""
+    while true; do
+        read -p "$(echo -e "${BLUE}?${NC} Choose [0-2]: ")" choice || exit 1
+        case $choice in
+            1) forge=gitea; break ;;
+            2) forge=github; break ;;
+            0) print_info "Skipping forge files"; return 0 ;;
+            *) print_warning "Please enter 0, 1 or 2." ;;
+        esac
+    done
+
+    print_info "Setting up $forge templates and workflows..."
+    for id in $(awk -F'\t' -v f="$forge" '$5 == f { print $1 }' <<< "$MANIFEST"); do
+        install_item "$id"
+    done
+
+    # The security workflow runs them
+    install_item osv-scanner
+    install_item security-report
+}
+
+setup_language() {
+    local choice language
+
+    print_title "Which language is the project in? (for a Makefile with its commands)"
+    print_option 1 Go
+    print_option 2 "Python (uv)"
+    print_option 3 "Node (pnpm)"
+    print_option 4 Rust
+    print_option 5 "Android (Gradle)"
+    print_option 6 "C / C++"
+    print_option 0 Skip "No Makefile"
+    echo ""
+    while true; do
+        read -p "$(echo -e "${BLUE}?${NC} Choose [0-6]: ")" choice || exit 1
+        case $choice in
+            1) language=go; break ;;
+            2) language=python; break ;;
+            3) language=node; break ;;
+            4) language=rust; break ;;
+            5) language=android; break ;;
+            6) language=c; break ;;
+            0) print_info "Skipping the Makefile"; return 0 ;;
+            *) print_warning "Please enter a number from 0 to 6." ;;
+        esac
+    done
+
+    print_info "Setting up the $language Makefile..."
+    if [ "$language" = c ]; then
+        install_item clang-format
+        install_item c-makefile
+    else
+        install_item "makefile-$language"
+    fi
+
+    # The formatters and linters of the language, with the rules of the author
+    if [ "$language" = node ]; then
+        install_item oxfmt-node
+    elif [ "$language" = python ]; then
+        install_item ruff-python
+    fi
+}
+
 get_available_licenses() {
-    local licenses_url="${BASE_URL}/licenses/"
-    local available_licenses=()
-
-    # Try to fetch license files list
-    # For now, we know MIT exists. In future, could parse directory listing
-    available_licenses=("MIT" "Apache-2.0" "GPL-3.0")
-
-    echo "${available_licenses[@]}"
+    awk -F'\t' '$1 ~ /^license-/ { sub("license-", "", $1); print $1 }' <<< "$MANIFEST"
 }
 
-# Download license
 setup_license() {
-    echo ""
-    print_info "Available licenses:"
-    echo ""
+    if [ "$PROFILE" != "open" ]; then
+        print_info "A license is only added to open source projects"
+        return 0
+    fi
 
-    # Get available licenses
+    print_title "Which license?"
+
     local licenses=($(get_available_licenses))
 
-    # Show menu
     local i=1
     for license in "${licenses[@]}"; do
-        echo "  $i) $license"
+        print_option "$i" "$license"
         ((i++))
     done
-    echo "  0) Skip - Don't add a license"
+    print_option 0 Skip "No license"
     echo ""
 
     while true; do
-        read -p "$(echo -e "${BLUE}?${NC} Select a license [0-${#licenses[@]}]: ")" license_choice
+        read -p "$(echo -e "${BLUE}?${NC} Choose [0-${#licenses[@]}]: ")" license_choice || exit 1
 
         if [ "$license_choice" = "0" ]; then
             print_info "Skipping license"
@@ -193,14 +328,11 @@ setup_license() {
 
             download_file "licenses/$selected_license" "LICENSE"
 
-            # Check if download was successful
             if [ -f "LICENSE" ]; then
-                # Ask for name and year
-                read -p "$(echo -e "${BLUE}?${NC} Your name or organization: ")" name
-                read -p "$(echo -e "${BLUE}?${NC} Year (default: $(date +%Y)): ")" year
+                read -p "$(echo -e "${BLUE}?${NC} Your name or organization: ")" name || exit 1
+                read -p "$(echo -e "${BLUE}?${NC} Year (default: $(date +%Y)): ")" year || exit 1
                 year=${year:-$(date +%Y)}
 
-                # Replace placeholders in LICENSE
                 sed -i.bak "s/<year>/$year/g" "LICENSE" 2>/dev/null || sed -i "" "s/<year>/$year/g" "LICENSE"
                 sed -i.bak "s/<name>/$name/g" "LICENSE" 2>/dev/null || sed -i "" "s/<name>/$name/g" "LICENSE"
                 rm -f "LICENSE.bak"
@@ -213,156 +345,37 @@ setup_license() {
     done
 }
 
-# Get list of available README templates from repository
-get_available_readmes() {
-    local readmes_url="${BASE_URL}/readmes/"
-    local available_readmes=()
-
-    # Available README templates
-    available_readmes=("project" "opensource-project")
-
-    echo "${available_readmes[@]}"
-}
-
-# Download README template
-setup_readme() {
-    echo ""
-    print_info "Available README templates:"
-    echo ""
-
-    # Get available READMEs
-    local readmes=($(get_available_readmes))
-
-    # Show menu
-    local i=1
-    for readme in "${readmes[@]}"; do
-        echo "  $i) $readme"
-        ((i++))
-    done
-    echo "  0) Skip - Don't add a README"
-    echo ""
-
-    while true; do
-        read -p "$(echo -e "${BLUE}?${NC} Select a README template [0-${#readmes[@]}]: ")" readme_choice
-
-        if [ "$readme_choice" = "0" ]; then
-            print_info "Skipping README"
-            return 0
-        elif [ "$readme_choice" -ge 1 ] && [ "$readme_choice" -le "${#readmes[@]}" ]; then
-            local selected_readme="${readmes[$((readme_choice-1))]}"
-            print_info "Selected: $selected_readme"
-
-            download_file "readmes/$selected_readme.md" "README.md"
-
-            # Check if download was successful
-            if [ -f "README.md" ]; then
-                print_warning "Don't forget to customize README.md with your project information!"
-            fi
-            return 0
-        else
-            print_warning "Please enter a number between 0 and ${#readmes[@]}"
-        fi
-    done
-}
-
-# Initialize git repository and commit
-setup_git_repo() {
-    # Check if there are any downloaded files to commit
-    if [ ${#DOWNLOADED_FILES[@]} -eq 0 ]; then
-        print_info "No files were downloaded, skipping git operations"
-        return 0
-    fi
-
-    if [ ! -d ".git" ]; then
-        if ask_yes_no "Initialize git repository?" "y"; then
-            git init
-            print_success "Git repository initialized"
-
-            if ask_yes_no "Commit downloaded files?" "y"; then
-                # Add only downloaded files
-                for file in "${DOWNLOADED_FILES[@]}"; do
-                    git add "$file"
-                done
-
-                git commit -m "Initial commit"
-                print_success "Initial commit created (${#DOWNLOADED_FILES[@]} files)"
-            fi
-        fi
-    else
-        print_info "Git repository already exists"
-        if ask_yes_no "Commit downloaded files?" "y"; then
-            # Add only downloaded files
-            for file in "${DOWNLOADED_FILES[@]}"; do
-                git add "$file"
-            done
-
-            git commit -m "Add base configuration files
-
-Files added via base-repository setup script:
-$(printf '- %s\n' "${DOWNLOADED_FILES[@]}")"
-            print_success "Files committed (${#DOWNLOADED_FILES[@]} files)"
-        fi
-    fi
-}
-
-# Offer everything a quick template didn't already install
-offer_remaining() {
-    local skip_license="$1"
-    local skip_readme="$2"
-
-    echo ""
-    if ask_yes_no "Add anything else? (License, README, C/C++)" "n"; then
-        if [ "$skip_license" != "1" ]; then
-            setup_license
-        elif ask_yes_no "Include a License?" "n"; then
-            setup_license
-        fi
-
-        if [ "$skip_readme" != "1" ]; then
-            setup_readme
-        elif ask_yes_no "Include a README?" "n"; then
-            setup_readme
-        fi
-
-        if ask_yes_no "Include C/C++ configuration (.clang-format, Makefile)?" "n"; then
-            setup_c_family
-        fi
-    fi
-}
-
-# Template: Basic (Git + Editor)
 template_basic() {
-    echo ""
-    print_info "Installing Basic Template..."
-    echo "  • Git configuration (.gitignore, .gitattributes)"
-    echo "  • Editor configuration (.editorconfig)"
+    print_title "Basic template"
+    print_bullet "Git configuration (.gitignore, .gitattributes, .pre-commit-config.yaml)"
+    print_bullet "Editor configuration (.editorconfig)"
     echo ""
 
     setup_git
     setup_editor
-    offer_remaining "0" "0"
 }
 
-# Template: Standard (Git + Editor + README)
 template_standard() {
-    echo ""
-    print_info "Installing Standard Template..."
-    echo "  • Git configuration (.gitignore, .gitattributes)"
-    echo "  • Editor configuration (.editorconfig)"
-    echo "  • README"
+    print_title "Standard template"
+    print_bullet "Git configuration (.gitignore, .gitattributes, .pre-commit-config.yaml)"
+    print_bullet "Editor configuration (.editorconfig)"
+    print_bullet "Project documents (AGENTS, PRODUCT, SECURITY, CONTRIBUTING, CHANGELOG, WHATS_NEW)"
+    print_bullet "Forge templates and workflows (Gitea or GitHub)"
+    print_bullet "License (open source projects only)"
+    print_bullet "Makefile of the language"
     echo ""
 
     setup_git
     setup_editor
-    setup_readme
-    offer_remaining "0" "1"
+    setup_docs
+    setup_forge
+    setup_license
+
+    setup_language
 }
 
-# Custom template - ask for each component
 template_custom() {
-    echo ""
-    print_info "Custom Template - Choose components:"
-    echo ""
+    print_title "Custom template: choose the components"
 
     if ask_yes_no "Include Git configuration?" "y"; then
         setup_git
@@ -372,60 +385,80 @@ template_custom() {
         setup_editor
     fi
 
-    if ask_yes_no "Include C/C++ configuration (.clang-format, Makefile)?" "n"; then
-        setup_c_family
+    setup_language
+
+    if ask_yes_no "Include the project documents (AGENTS, PRODUCT, SECURITY, ...)?" "n"; then
+        setup_docs
+    fi
+
+    if ask_yes_no "Include the forge templates and workflows?" "n"; then
+        setup_forge
     fi
 
     setup_license
-    setup_readme
 }
 
-# Main menu
+# Add the br-init command to the shell, so the script runs without copying its link
+install_alias() {
+    local rc marker="# base-repository: br-init"
+
+    case "$(basename "${SHELL:-}")" in
+        zsh) rc="$HOME/.zshrc" ;;
+        bash) rc="$HOME/.bashrc" ;;
+        *) print_error "Unsupported shell: ${SHELL:-unknown}. Add the function of the README by hand."; return 1 ;;
+    esac
+
+    if grep -qF "$marker" "$rc" 2>/dev/null; then
+        print_info "br-init is already in $rc"
+        return 0
+    fi
+
+    if ask_yes_no "Add the br-init command to $rc?" "y"; then
+        {
+            echo ""
+            echo "$marker"
+            echo "br-init() { bash -c \"\$(curl -fsSL \"\${BASE_URL:-https://raw.githubusercontent.com/StafLoker/base-repository/main}/setup.sh\")\" -- \"\$@\"; }"
+        } >> "$rc"
+        print_success "Added to $rc. Open a new terminal, then run: br-init"
+    fi
+}
+
 show_menu() {
-    echo ""
-    echo -e "${GREEN}╔════════════════════════════════════════════╗${NC}"
-    echo -e "${GREEN}║        Base Repository Setup Script        ║${NC}"
-    echo -e "${GREEN}╚════════════════════════════════════════════╝${NC}"
-    echo ""
-    echo "Select a template to install:"
-    echo ""
-    echo "  1) Basic              - Git + Editor"
-    echo "  2) Standard           - Git + Editor + README"
-    echo "  3) Custom             - Choose components"
-    echo ""
-    echo "  0) Exit"
+    print_title "Select a template to install"
+    print_option 1 Basic "Git + Editor"
+    print_option 2 Standard "Basic + Documents + Forge files + License + Makefile"
+    print_option 3 Custom "Choose each part"
     echo ""
 }
 
-# Main script
 main() {
-    # Check if we're in a directory
+    if [ "${1:-}" = "--alias" ]; then
+        install_alias
+        exit $?
+    fi
+
     if [ ! -w "." ]; then
         print_error "Cannot write to current directory"
         exit 1
     fi
 
-    # Check for curl
     if ! command -v curl &> /dev/null; then
         print_error "curl is required but not installed"
         exit 1
     fi
 
-    # Check for git
-    if ! command -v git &> /dev/null; then
-        print_warning "git is not installed - repository initialization will be skipped"
-    fi
-
-    # Show current directory
-    print_info "Current directory: $(pwd)"
+    print_banner
     echo ""
+    print_info "Current directory: $(pwd)"
 
-    # If argument provided, use it as template choice
+    load_manifest
+    choose_profile
+
     if [ $# -eq 1 ]; then
         choice="$1"
     else
         show_menu
-        read -p "$(echo -e "${BLUE}?${NC} Enter your choice: ")" choice
+        read -p "$(echo -e "${BLUE}?${NC} Choose [1-3]: ")" choice || exit 1
     fi
 
     case $choice in
@@ -438,10 +471,6 @@ main() {
         3)
             template_custom
             ;;
-        0)
-            print_info "Setup cancelled"
-            exit 0
-            ;;
         *)
             print_error "Invalid choice"
             exit 1
@@ -449,25 +478,16 @@ main() {
     esac
 
     echo ""
-
-    # Offer to initialize/commit to git
-    if command -v git &> /dev/null; then
-        setup_git_repo
-    fi
-
-    echo ""
     print_success "Setup complete!"
-    echo ""
-    print_info "Next steps:"
-    echo "  • Review and customize the downloaded files"
-    if [ -f "README.md" ]; then
-        echo "  • Update README.md with your project information"
+    print_title "Next steps"
+    print_bullet "Review and customize the downloaded files"
+    if [ -f ".pre-commit-config.yaml" ]; then
+        print_bullet "Install the hooks: pre-commit install (needs https://pre-commit.com)"
     fi
     if [ -f "LICENSE" ]; then
-        echo "  • Verify LICENSE information is correct"
+        print_bullet "Verify LICENSE information is correct"
     fi
     echo ""
 }
 
-# Run main function
 main "$@"
