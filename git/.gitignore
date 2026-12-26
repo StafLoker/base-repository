@@ -1,3 +1,50 @@
+#############
+## Project ##
+#############
+
+# TODO(author): build outputs, caches and tools of this project's languages.
+
+#############
+## Secrets ##
+#############
+
+# Local environment and credentials: commit a `.env.template` instead.
+.env
+.env.*
+!.env.template
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets/
+
+#############
+## Editors ##
+#############
+
+# VS Code
+.vscode/*
+!.vscode/extensions.json
+.history/
+*.vsix
+
+# JetBrains IDEs (WebStorm, IntelliJ, etc.)
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# Vim
+[._]*.s[a-v][a-z]
+[._]*.sw[a-p]
+[._]s[a-rt-v][a-z]
+[._]ss[a-gi-z]
+[._]sw[a-p]
+
 ###########
 ## MacOS ##
 ###########
@@ -57,14 +104,3 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
-
-###########
-# VS Code #
-###########
-.vscode/
-
-# Local History for Visual Studio Code
-.history/
-
-# Built Visual Studio Code Extensions
-*.vsix
